@@ -166,7 +166,7 @@
 
   // 手机等小屏用 960 版，其余用 1600 版
   const vurl = (Math.min(innerWidth, 2400) * (devicePixelRatio || 1) < 1200) ? D.video.sd : D.video.hd;
-  fetch(vurl).then(r => r.text()).then(t => { const bin = atob(t.trim()); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); vid.src = URL.createObjectURL(new Blob([bytes], {type:'video/mp4'})); }).catch(() => {});
+  Promise.all([].concat(vurl).map(u => fetch(u).then(r => r.text()))).then(ts => ts.join('')).then(t => { const bin = atob(t.trim()); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); vid.src = URL.createObjectURL(new Blob([bytes], {type:'video/mp4'})); }).catch(() => {});
 
   // 阶段位置 <-> 视频时间（每两个阶段之间按时间线性对应）
   function sToT(s){ s = Math.max(0, Math.min(LAST, s)); const i = Math.min(LAST - 1, Math.floor(s)); return KT[i] + (KT[i+1] - KT[i]) * (s - i); }
