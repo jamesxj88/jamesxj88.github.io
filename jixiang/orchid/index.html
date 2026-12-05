@@ -168,7 +168,34 @@
 
   // 手机等小屏用 960 版，其余用 1600 版
   const vurl = (Math.min(innerWidth, 2400) * (devicePixelRatio || 1) < 1200) ? D.video.sd : D.video.hd;
-  Promise.all([].concat(vurl).map(u => fetch(u).then(r => r.text()))).then(ts => ts.join('')).then(t => { const bin = atob(t.trim()); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); vid.src = URL.createObjectURL(new Blob([bytes], {type:'video/mp4'})); }).catch(() => {});
+  let dlLoaded = 0, dlTotal = 0;
+  function dlProgress(){
+    if (!dlTotal) return;
+    const p = Math.min(90, Math.round(dlLoaded / dlTotal * 90));
+    const b = document.getElementById('lbar'), t = document.getElementById('lp');
+    if (b) { b.style.width = p + '%'; t.textContent = p + '%'; }
+  }
+  function dlPart(u){
+    return fetch(u).then(r => {
+      dlTotal += +r.headers.get('content-length') || 0;
+      if (!r.body || !r.body.getReader) return r.text().then(t => { dlLoaded += t.length; dlProgress(); return t; });
+      const reader = r.body.getReader(), dec = new TextDecoder();
+      let s = '';
+      const step = () => reader.read().then(({done, value}) => {
+        if (done) return s + dec.decode();
+        dlLoaded += value.length; s += dec.decode(value, {stream:true}); dlProgress();
+        return step();
+      });
+      return step();
+    });
+  }
+  Promise.all([].concat(vurl).map(dlPart)).then(ts => ts.join('')).then(t => {
+    const b = document.getElementById('lbar'), lp2 = document.getElementById('lp');
+    if (b) { b.style.width = '95%'; lp2.textContent = '95%'; }
+    const bin = atob(t.trim()); const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    vid.src = URL.createObjectURL(new Blob([bytes], {type:'video/mp4'}));
+  }).catch(() => {});
 
   // 阶段位置 <-> 视频时间（每两个阶段之间按时间线性对应）
   function sToT(s){ s = Math.max(0, Math.min(LAST, s)); const i = Math.min(LAST - 1, Math.floor(s)); return KT[i] + (KT[i+1] - KT[i]) * (s - i); }
