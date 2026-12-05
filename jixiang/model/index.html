@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>季相手记 · 水生园模型</title>
+<style>
+/* VOICE: 观察站手记，安静、亲切，像一件放在桌上的园区模型
+   IDEA: 可以拿在手里转的水生园沙盘，四季是手记的索引页签
+   PICTURE: 整屏一块漂浮的园区模型：池塘、之字形栈道、临水阁、水杉林、樱花坡、荷塘
+   COLOUR and TYPE: 天色和植物随季节变；纸白卡片墨绿字，强调色随季节；宋体标题加黑体正文
+   LAYOUT: 全屏模型，左上标题，左下说明卡和四个页签；窄屏叠成底部面板 */
+:root{color-scheme:light dark;--paper:light-dark(rgba(248,245,238,.9),rgba(24,28,26,.86));--ink:light-dark(#1d2a22,#eef1ec);--soft:light-dark(#55625a,#b5c0b8);--acc:#c8692b}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#e9dcc4}
+body{color:var(--ink);font:16px/1.55 "PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#c:active{cursor:grabbing}
+.title{position:fixed;left:max(4vw,16px);top:max(3vh,16px);background:var(--paper);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);padding:14px 18px 12px;border-radius:14px;max-width:min(420px,calc(100vw - 32px))}
+.title p{margin:0;font-size:13px;color:var(--soft)}.title a{color:inherit}
+.title h1{margin:2px 0 0;font:600 clamp(22px,3vw,32px)/1.15 "Songti SC","STSong","Noto Serif SC","SimSun",serif;text-wrap:balance}
+.hint{position:fixed;right:max(4vw,16px);top:max(3vh,16px);font-size:13px;color:#fff;background:rgba(20,30,25,.55);padding:7px 12px;border-radius:999px;transition:opacity .6s}
+.load{position:fixed;inset:0;display:grid;place-items:center;font-size:15px;color:#4a5a50}
+</style>
+<canvas id="c" aria-label="三江口植物园水生园的示意模型，可旋转，可切换季节"></canvas>
+<div class="load" id="load">正在搭建园区模型…</div>
+<header class="title">
+  <p><a href="../">返回目录</a> · 三江口植物观察站 · 季相手记</p>
+  <h1>水生园 · 四季模型</h1>
+</header>
+<div class="hint" id="hint">拖动旋转，双指缩放，点植物看介绍</div>
+
+<style>
+.panel{position:fixed;left:max(4vw,16px);bottom:max(3vh,14px);width:min(460px,calc(100vw - 24px));display:grid;gap:10px}
+.card{background:var(--paper);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border-radius:14px;padding:14px 18px}
+.card h2{margin:0 0 4px;font:600 20px/1.3 "Songti SC","STSong","Noto Serif SC","SimSun",serif;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.card h2 small{font:500 13px/1.3 "PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;color:var(--acc)}
+.card p{margin:0}
+.card details{margin-top:6px;font-size:13px;color:var(--soft)}.card summary{cursor:pointer;min-height:28px;display:flex;align-items:center}.card details p{margin-top:4px}
+.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.tabs button{appearance:none;border:0;border-radius:12px;min-height:56px;padding:8px 6px;background:var(--paper);color:var(--ink);font:500 17px/1.2 "PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;cursor:pointer;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:inset 0 -3px 0 transparent;transition:box-shadow .3s,transform .2s}
+.tabs button span{display:block;font-size:13px;font-weight:400;color:var(--soft);margin-top:2px}
+.tabs button[aria-selected=true]{box-shadow:inset 0 -4px 0 var(--acc);transform:translateY(-2px)}
+.tabs button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media(max-width:600px){.panel{left:12px;right:12px;width:auto}.card{padding:12px 14px}.card h2{font-size:18px}.tabs button{min-height:52px;font-size:16px}.hint{top:auto;bottom:calc(100% + 8px)}}
+</style>
+<section class="panel">
+  <div class="card" aria-live="polite">
+    <h2><span id="cName">秋</span><small id="cSub"></small></h2>
+    <p id="cText"></p>
+    <details><summary>演示说明</summary><p>示意造型，不按实测比例；植物种类、位置和花期月份均为示意，待园方确认。</p></details>
+  </div>
+  <div class="tabs" role="tablist" aria-label="切换季节" id="tabs"></div>
+</section>
+
+<script src="three.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const SEASONS=[
+ {n:'春',m:'示意 3 到 4 月',acc:'#7fae4a',t:'水杉抽出淡绿新叶，樱花开满草坡，荷叶刚冒出水面，池上晨雾较浓。'},
+ {n:'夏',m:'示意 5 到 9 月',acc:'#2f6b3a',t:'水杉深绿成荫，荷叶铺满池塘、荷花开放，傍晚栈道边有萤火虫。'},
+ {n:'秋',m:'示意 11 到 12 月',acc:'#c8692b',t:'水杉从树顶开始转成橙褐，樱花树叶转红，荷叶慢慢枯黄。'},
+ {n:'冬',m:'示意 1 到 2 月',acc:'#7d8b99',t:'水杉和樱花落光叶子只剩枝干，荷叶枯萎，藕在泥里过冬；福州冬天一般不下雪，林下仍有绿意。'}
+];
+const PLANTS={
+ meta:{n:'水杉',s:'Metasequoia glyptostroboides',t:'落叶的针叶乔木，曾经只在化石里见到，上世纪 40 年代在湖北、四川交界一带发现活树，被称为“活化石”。秋天叶色转橙褐，冬天小枝连叶一起脱落。'},
+ cherry:{n:'樱花',s:'品种待园方确认',t:'落叶乔木，春天开花，花期较短；秋天叶片转红黄，冬天落叶休眠。'},
+ lotus:{n:'荷花',s:'Nelumbo nucifera',t:'多年生水生植物，夏天开花；秋天荷叶枯黄，冬天地上部分枯萎，地下的藕在泥里越冬。'},
+ hall:{n:'临水阁',s:'水生园旁的玻璃展馆',t:'弧形屋顶从一侧扬起，前面是伸向水面的阶梯平台。模型造型为示意。'}
+};
+const tabs=$('tabs');
+tabs.innerHTML=SEASONS.map((s,i)=>`<button role="tab" id="tab${i}" aria-selected="false" data-i="${i}">${s.n}<span>${s.m.replace('示意 ','')}</span></button>`).join('');
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let from=2,to=2,T=1,t0=0;const DUR=3000;
+function showSeason(i){const s=SEASONS[i];$('cName').textContent=s.n;$('cSub').textContent=s.m;$('cText').textContent=s.t;document.documentElement.style.setProperty('--acc',s.acc);tabs.querySelectorAll('button').forEach(b=>b.setAttribute('aria-selected',String(+b.dataset.i===i)))}
+function showPlant(k){const p=PLANTS[k];$('cName').textContent=p.n;$('cSub').textContent=p.s;$('cText').textContent=p.t}
+function go(i){if(i===to&&T>=1){showSeason(i);return}from=T>=.5?to:from;to=i;T=reduce?1:0;t0=performance.now();showSeason(i)}
+tabs.addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(+b.dataset.i)});
+addEventListener('keydown',e=>{const k='1234'.indexOf(e.key);if(k>=0)go(k);if(e.key==='ArrowRight')go((to+1)%4);if(e.key==='ArrowLeft')go((to+3)%4)});
+showSeason(2);
+
+if(!window.THREE){$('load').textContent='三维模块没有加载出来，请检查网络后刷新。';throw new Error('three')}
+const cv=$('c');
+let R;try{R=new THREE.WebGLRenderer({canvas:cv,antialias:true})}catch(e){$('load').textContent='当前浏览器不支持三维显示。';throw e}
+R.setPixelRatio(Math.min(devicePixelRatio||1,2));R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;
+const S=new THREE.Scene(),cam=new THREE.PerspectiveCamera(38,1,1,400);
+S.fog=new THREE.Fog(0xf2d9b8,90,190);
+const hemi=new THREE.HemisphereLight(0xffffff,0x6b5a40,.65);S.add(hemi);
+const sun=new THREE.DirectionalLight(0xffc98a,.95);sun.position.set(-34,40,18);sun.castShadow=true;
+sun.shadow.mapSize.set(1024,1024);Object.assign(sun.shadow.camera,{left:-32,right:32,top:32,bottom:-32,near:5,far:120});S.add(sun);
+
+const C=h=>new THREE.Color(h);
+const PAL={
+ sky:[0xdde9e2,0xbcd9ec,0xf0d6b2,0xd7dee6].map(C),grass:[0x9cc86a,0x5c9643,0xa3ad5e,0x8c9870].map(C),
+ water:[0x8cc3bf,0x4c9cae,0x6b9898,0x9cb3bd].map(C),shrub:[0x5f9a4c,0x3f7a3c,0x557a40,0x4d6a48].map(C),
+ meta:[0xb3d65f,0x3c7a3a,0xc8692b,0x8a6a55].map(C),cherry:[0xf4b7c9,0x5c9a4a,0xd8643a,0x7a5a48].map(C),
+ pad:[0x95d06c,0x3f8f4a,0xa38a45,0x6b5a40].map(C),flower:[0xf7a8c4,0xf28db2,0xf7a8c4,0xf7a8c4].map(C),
+ sunC:[0xfff3e2,0xffffff,0xffc98a,0xe4ecf6].map(C),sunI:[.85,1.0,.95,.7],fog:[.42,.12,.26,.5]
+};
+const SCL={meta:[.82,1,1,0],cherry:[1,1,.95,0],pad:[.35,1,.75,0],flower:[0,1,0,0]};
+const mat=c=>new THREE.MeshStandardMaterial({color:c,roughness:.95,metalness:0,flatShading:true});
+const rnd=(()=>{let s=7;return()=>(s=(s*16807)%2147483647)/2147483647})();
+const sm=x=>{x=Math.min(1,Math.max(0,x));return x*x*(3-2*x)};
+
+/* 底座：圆角园区块，顶面草地，侧面土层 */
+const W=46,D=34,rr=5,sh=new THREE.Shape();
+sh.moveTo(-W/2+rr,-D/2);sh.lineTo(W/2-rr,-D/2);sh.quadraticCurveTo(W/2,-D/2,W/2,-D/2+rr);sh.lineTo(W/2,D/2-rr);sh.quadraticCurveTo(W/2,D/2,W/2-rr,D/2);
+sh.lineTo(-W/2+rr,D/2);sh.quadraticCurveTo(-W/2,D/2,-W/2,D/2-rr);sh.lineTo(-W/2,-D/2+rr);sh.quadraticCurveTo(-W/2,-D/2,-W/2+rr,-D/2);
+const bg=new THREE.ExtrudeGeometry(sh,{depth:3,bevelEnabled:false,curveSegments:8});bg.rotateX(-Math.PI/2);bg.translate(0,-3,0);
+const grassM=mat(PAL.grass[2]),earthM=mat(0x8a6a4a);const base=new THREE.Mesh(bg,[grassM,earthM]);base.receiveShadow=true;S.add(base);
+
+/* 池塘：不规则水面，岸线浅色 */
+const pond=new THREE.Shape(),PC={x:-1,z:2},PR={x:12.5,z:6.5};
+for(let i=0;i<=48;i++){const a=i/48*Math.PI*2,w=1+.12*Math.sin(a*3+.7)+.07*Math.sin(a*5+2);const x=PC.x+Math.cos(a)*PR.x*w,z=PC.z+Math.sin(a)*PR.z*w;i?pond.lineTo(x,-z):pond.moveTo(x,-z)}
+const shoreG=new THREE.ShapeGeometry(pond,32);shoreG.rotateX(-Math.PI/2);const shore=new THREE.Mesh(shoreG,mat(0xd9cfb5));shore.position.y=.02;shore.scale.set(1.06,1,1.08);shore.position.x=PC.x*-.06;shore.position.z=PC.z*-.08;S.add(shore);
+const waterM=new THREE.MeshStandardMaterial({color:PAL.water[2],roughness:.25,metalness:.15});
+const water=new THREE.Mesh(shoreG.clone(),waterM);water.position.y=.06;water.receiveShadow=true;S.add(water);
+const inPond=(x,z,k=.9)=>((x-PC.x)/PR.x)**2+((z-PC.z)/PR.z)**2<k*k;
+
+/* 之字形栈道 */
+const deckM=mat(0xb9bcbc),railM=mat(0x7d8586),walk=[[13,14],[6,8.5],[8,2.5],[0,-2],[-6,-5.5]];
+for(let i=0;i<walk.length-1;i++){const[a,b]=[walk[i],walk[i+1]],dx=b[0]-a[0],dz=b[1]-a[1],L=Math.hypot(dx,dz),ang=Math.atan2(dx,dz);
+ const g=new THREE.Group();g.position.set((a[0]+b[0])/2,0,(a[1]+b[1])/2);g.rotation.y=ang;
+ const dk=new THREE.Mesh(new THREE.BoxGeometry(1.8,.25,L+1.8),deckM);dk.position.y=.55;dk.castShadow=dk.receiveShadow=true;g.add(dk);
+ for(const s of[-1,1]){const rl=new THREE.Mesh(new THREE.BoxGeometry(.08,.08,L+1.6),railM);rl.position.set(s*.85,1.25,0);g.add(rl);
+  for(let k=0;k<=Math.floor(L/2);k++){const p=new THREE.Mesh(new THREE.BoxGeometry(.1,.7,.1),railM);p.position.set(s*.85,.95,-L/2+k*L/Math.floor(L/2||1));g.add(p)}}
+ S.add(g)}
+
+/* 临水阁：玻璃体，一侧扬起的弧形屋顶，伸向水面的阶梯平台 */
+const hall=new THREE.Group();hall.position.set(-12,0,-9.5);hall.rotation.y=.25;S.add(hall);
+for(let k=0;k<3;k++){const st=new THREE.Mesh(new THREE.BoxGeometry(12-k*.6,.3,2),mat(0x7a5a46));st.position.set(0,.15+k*.3,3.2-k*.9);st.castShadow=st.receiveShadow=true;st.userData.key='hall';hall.add(st)}
+const glass=new THREE.Mesh(new THREE.BoxGeometry(10,3.2,5),new THREE.MeshStandardMaterial({color:0x9fc6d2,roughness:.08,metalness:.35,transparent:true,opacity:.62}));glass.position.set(0,2.5,-.6);glass.userData.key='hall';hall.add(glass);
+const rg=new THREE.PlaneGeometry(12.5,7,24,10);rg.rotateX(-Math.PI/2);const rp=rg.attributes.position;
+for(let i=0;i<rp.count;i++){const x=rp.getX(i),z=rp.getZ(i),u=(x+6.25)/12.5,v=(z+3.5)/7;rp.setY(i,4.3+2.3*Math.pow(1-u,2.2)*(.55+.45*v)-.25*Math.sin(u*Math.PI))}
+rg.computeVertexNormals();const roof=new THREE.Mesh(rg,new THREE.MeshStandardMaterial({color:0x3b4045,roughness:.7,side:THREE.DoubleSide,flatShading:true}));roof.castShadow=true;roof.position.z=-.6;roof.userData.key='hall';hall.add(roof);
+for(const x of[-4.8,4.8])for(const z of[-3,1.8]){const p=new THREE.Mesh(new THREE.BoxGeometry(.25,3.6,.25),mat(0xd8d4cc));p.position.set(x,2.6,z-.6);hall.add(p)}
+
+/* 实例化植物：每个实例记一个“轮到它变”的延迟，树顶和外侧先变 */
+function inst(geo,n,key,color){const m=new THREE.InstancedMesh(geo,new THREE.MeshStandardMaterial({color:0xffffff,roughness:.9,flatShading:true}),n);m.castShadow=true;m.receiveShadow=true;m.userData.key=key;S.add(m);return m}
+const O=new THREE.Object3D(),tmp=new THREE.Color();
+const metaT=[],cherryT=[],pads=[],flowers=[];
+for(let i=0;i<30;i++){let x,z,tries=0;do{x=3+rnd()*19;z=-15+rnd()*20;tries++}while((inPond(x,z,1.15)||Math.abs(x-6)+Math.abs(z-6)<3)&&tries<40);
+ metaT.push({x,z,h:8+rnd()*6,r:rnd()})}
+for(let i=0;i<11;i++){let x,z;do{x=-21+rnd()*13;z=5+rnd()*10}while(inPond(x,z,1.2));cherryT.push({x,z,s:.8+rnd()*.5,r:rnd()})}
+for(let i=0;i<46;i++){let x,z,t=0;do{x=PC.x-PR.x+rnd()*PR.x*2;z=PC.z-PR.z+rnd()*PR.z*2;t++}while((!inPond(x,z,.88)||(x>-2&&x<10&&Math.abs(z-(8-(x-6)*.5))<2))&&t<60);pads.push({x,z,s:.5+rnd()*.6,r:rnd()})}
+for(let i=0;i<12;i++){const p=pads[(i*3)%pads.length];flowers.push({x:p.x+.3,z:p.z-.2,r:rnd()})}
+const trunkM=inst(new THREE.CylinderGeometry(.12,.26,1,6),metaT.length,'meta');
+const branchM=inst(new THREE.CylinderGeometry(.03,.06,1,4),metaT.length*6,'meta');
+metaT.forEach((t,i)=>{O.position.set(t.x,t.h/2,t.z);O.rotation.set(0,0,0);O.scale.set(1,t.h,1);O.updateMatrix();trunkM.setMatrixAt(i,O.matrix);trunkM.setColorAt(i,C(0x6b5242));
+ for(let k=0;k<6;k++){const y=t.h*(.35+k*.1),a=k*2.4+t.r*6,l=(1.6-k*.18);O.position.set(t.x+Math.sin(a)*l*.45,y+l*.25,t.z+Math.cos(a)*l*.45);O.rotation.set(Math.cos(a)*1.1,0,-Math.sin(a)*1.1);O.scale.set(1,l,1);O.updateMatrix();branchM.setMatrixAt(i*6+k,O.matrix);branchM.setColorAt(i*6+k,C(0x6e5a4c))}});
+const cones=inst(new THREE.ConeGeometry(1,1,7),metaT.length*4,'meta');const coneD=[];
+metaT.forEach((t,i)=>{for(let k=0;k<4;k++){coneD.push({t,k,d:.34*(1-k/3)+t.r*.22+rnd()*.08})}});
+const cTrunk=inst(new THREE.CylinderGeometry(.16,.3,1,6),cherryT.length,'cherry');
+cherryT.forEach((t,i)=>{O.position.set(t.x,1.4*t.s,t.z);O.rotation.set(0,0,0);O.scale.set(t.s,2.8*t.s,t.s);O.updateMatrix();cTrunk.setMatrixAt(i,O.matrix);cTrunk.setColorAt(i,C(0x5a4438))});
+const crowns=inst(new THREE.IcosahedronGeometry(1,1),cherryT.length*3,'cherry');const crownD=[];
+cherryT.forEach(t=>{for(let k=0;k<3;k++)crownD.push({t,k,ox:(k-1)*1.1*t.s,oy:3.4*t.s+(k===1?.7:0)*t.s,d:t.r*.35+(k===1?0:.15)+rnd()*.12})});
+const padM=inst(new THREE.CylinderGeometry(1,1,.06,10),pads.length,'lotus');const padD=pads.map(p=>({...p,d:.2+p.r*.5}));
+const flM=inst(new THREE.IcosahedronGeometry(.32,0),flowers.length,'lotus');const flD=flowers.map(f=>({...f,d:.3+f.r*.4}));
+const shrubs=inst(new THREE.IcosahedronGeometry(1,1),36,'');
+for(let i=0;i<36;i++){let x,z;do{x=-22+rnd()*44;z=-16+rnd()*32}while(inPond(x,z,1.12)||(x<-4&&z<-4&&x>-19));const s=.7+rnd()*1.1;O.position.set(x,s*.55,z);O.rotation.set(0,rnd()*6,0);O.scale.set(s*1.2,s*.8,s);O.updateMatrix();shrubs.setMatrixAt(i,O.matrix);shrubs.setColorAt(i,C(0xffffff).multiplyScalar(.85+rnd()*.3))}
+shrubs.material.color.copy(PAL.shrub[2]);
+
+function pal(arr,a,b,p,v){return tmp.copy(arr[a]).lerp(arr[b],p).multiplyScalar(v)}
+function update(T){
+ const g=sm(T);
+ coneD.forEach((c,j)=>{const p=sm((T-c.d)/.25),t=c.t,s=THREE.MathUtils.lerp(SCL.meta[from],SCL.meta[to],p)||.0001;
+  const tier=c.k,r=(1.9-tier*.36)*s,h=(t.h*.32-tier*.45)*Math.max(s,.2);O.position.set(t.x,t.h*.3+tier*t.h*.19+h*.4,t.z);O.rotation.set(0,t.r*6,0);O.scale.set(r,Math.max(h,.0001),r);O.updateMatrix();
+  cones.setMatrixAt(j,O.matrix);cones.setColorAt(j,pal(PAL.meta,from,to,p,.85+t.r*.3))});
+ crownD.forEach((c,j)=>{const p=sm((T-c.d)/.3),t=c.t,s=THREE.MathUtils.lerp(SCL.cherry[from],SCL.cherry[to],p)||.0001;
+  O.position.set(t.x+c.ox,c.oy,t.z+(c.k-1)*.4);O.rotation.set(0,t.r*6,0);O.scale.set(1.7*t.s*s,1.25*t.s*s,1.6*t.s*s);O.updateMatrix();crowns.setMatrixAt(j,O.matrix);crowns.setColorAt(j,pal(PAL.cherry,from,to,p,.9+t.r*.2))});
+ padD.forEach((c,j)=>{const p=sm((T-c.d)/.3),s=THREE.MathUtils.lerp(SCL.pad[from],SCL.pad[to],p)||.0001;O.position.set(c.x,.1,c.z);O.rotation.set(0,0,0);O.scale.set(c.s*s,1,c.s*s);O.updateMatrix();padM.setMatrixAt(j,O.matrix);padM.setColorAt(j,pal(PAL.pad,from,to,p,.9+c.r*.2))});
+ flD.forEach((c,j)=>{const p=sm((T-c.d)/.3),s=THREE.MathUtils.lerp(SCL.flower[from],SCL.flower[to],p)||.0001;O.position.set(c.x,.55,c.z);O.rotation.set(0,0,0);O.scale.set(s,s*1.2,s);O.updateMatrix();flM.setMatrixAt(j,O.matrix);flM.setColorAt(j,PAL.flower[to])});
+ for(const m of[cones,crowns,padM,flM]){m.instanceMatrix.needsUpdate=true;m.instanceColor.needsUpdate=true}
+ grassM.color.copy(PAL.grass[from]).lerp(PAL.grass[to],g);waterM.color.copy(PAL.water[from]).lerp(PAL.water[to],g);shrubs.material.color.copy(PAL.shrub[from]).lerp(PAL.shrub[to],g);
+ const sky=new THREE.Color().copy(PAL.sky[from]).lerp(PAL.sky[to],g);S.background=sky;S.fog.color.copy(sky);document.body.style.background='#'+sky.getHexString();
+ sun.color.copy(PAL.sunC[from]).lerp(PAL.sunC[to],g);sun.intensity=THREE.MathUtils.lerp(PAL.sunI[from],PAL.sunI[to],g);
+ mistLevel=THREE.MathUtils.lerp(PAL.fog[from],PAL.fog[to],g);
+}
+
+/* 池上薄雾 */
+const mc=document.createElement('canvas');mc.width=mc.height=128;const mx=mc.getContext('2d'),gr=mx.createRadialGradient(64,64,4,64,64,64);gr.addColorStop(0,'rgba(255,255,255,.9)');gr.addColorStop(1,'rgba(255,255,255,0)');mx.fillStyle=gr;mx.fillRect(0,0,128,128);
+const mistTex=new THREE.CanvasTexture(mc);let mistLevel=.26;const mists=[];
+for(let i=0;i<9;i++){const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:mistTex,transparent:true,depthWrite:false,opacity:.3}));sp.scale.set(10+rnd()*6,3+rnd()*1.5,1);sp.position.set(PC.x-PR.x+rnd()*PR.x*2,1+rnd()*.8,PC.z-PR.z*.8+rnd()*PR.z*1.6);sp.userData.ph=rnd()*6;S.add(sp);mists.push(sp)}
+
+/* 四季粒子：春花瓣、夏萤火、秋落叶、冬冷光 */
+const PN=innerWidth<600?140:240;
+const parts=[0xffc3d6,0xe2ff8c,0xd9792f,0xe6eefc].map((col,k)=>{const g=new THREE.BufferGeometry(),pos=new Float32Array(PN*3),ph=[];
+ for(let i=0;i<PN;i++){pos[i*3]=-21+rnd()*42;pos[i*3+1]=rnd()*(k===1?3:16);pos[i*3+2]=-15+rnd()*30;ph.push(rnd()*6.28)}
+ g.setAttribute('position',new THREE.BufferAttribute(pos,3));const m=new THREE.PointsMaterial({color:col,size:k===1?.8:k===3?.45:.6,transparent:true,opacity:0,depthWrite:false,blending:k===1?THREE.AdditiveBlending:THREE.NormalBlending});
+ const p=new THREE.Points(g,m);p.userData={k,ph};S.add(p);return p});
+function stepParts(dt,time,wF,wT){parts.forEach(pt=>{const k=pt.userData.k,w=(k===to?wT:0)+(k===from&&from!==to?wF:0);pt.material.opacity=reduce?0:w*(k===1?.6+.4*Math.sin(time*3):.9);pt.visible=w>.01&&!reduce;if(!pt.visible)return;
+ const a=pt.geometry.attributes.position.array,ph=pt.userData.ph;for(let i=0;i<PN;i++){const j=i*3;
+  if(k===1){a[j]+=Math.sin(time*.7+ph[i])*dt*.6;a[j+1]=.6+Math.abs(Math.sin(time*.5+ph[i]))*2.2;a[j+2]+=Math.cos(time*.6+ph[i])*dt*.6}
+  else{const v=k===0?.7:k===2?1.6:.35;a[j+1]-=v*dt;a[j]+=Math.sin(time+ph[i])*dt*(k===0?.9:.5);if(a[j+1]<.1){a[j+1]=14+rnd()*3;a[j]=k===2?3+rnd()*19:-21+rnd()*42;a[j+2]=k===2?-15+rnd()*20:-15+rnd()*30}}}
+ pt.geometry.attributes.position.needsUpdate=true})}
+
+/* 轨道相机：拖动旋转、双指和滚轮缩放、闲置时缓慢自转；轻点植物看介绍 */
+let yaw=.65,pitch=.62,dist=innerWidth<600?112:70,idle=0;const ptrs=new Map();let down=null,pinch0=0;
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});down={x:e.clientX,y:e.clientY,m:0};idle=0;$('hint').style.opacity=0;if(ptrs.size===2){const[a,b]=[...ptrs.values()];pinch0=Math.hypot(a.x-b.x,a.y-b.y)}});
+cv.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;const p=ptrs.get(e.pointerId),dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;if(down)down.m+=Math.abs(dx)+Math.abs(dy);
+ if(ptrs.size===1){yaw-=dx*.006;pitch=Math.min(1.25,Math.max(.25,pitch+dy*.005))}else if(ptrs.size===2){const[a,b]=[...ptrs.values()],d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch0){dist=Math.min(140,Math.max(38,dist*pinch0/d))}pinch0=d}});
+const ray=new THREE.Raycaster(),mv=new THREE.Vector2();
+cv.addEventListener('pointerup',e=>{ptrs.delete(e.pointerId);pinch0=0;if(down&&down.m<8&&ptrs.size===0){mv.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(mv,cam);
+ const hit=ray.intersectObjects([cones,crowns,trunkM,branchM,cTrunk,padM,flM,...hall.children],false).find(h=>(h.object.userData.key));if(hit)showPlant(hit.object.userData.key);else showSeason(to)}down=null});
+cv.addEventListener('wheel',e=>{e.preventDefault();dist=Math.min(120,Math.max(38,dist*(1+e.deltaY*.001)));idle=0},{passive:false});
+
+function size(){R.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+addEventListener('resize',size);size();update(1);$('load').remove();
+let last=performance.now();
+function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;const time=now/1000;
+ if(T<1){T=Math.min(1,(now-t0)/DUR);update(T)}
+ idle+=dt;if(idle>4&&!reduce)yaw+=dt*.05;
+ cam.position.set(Math.sin(yaw)*Math.cos(pitch)*dist,Math.sin(pitch)*dist,Math.cos(yaw)*Math.cos(pitch)*dist);cam.lookAt(0,innerWidth<600?-8:1,0);
+ mists.forEach(m=>{m.material.opacity=mistLevel*(.7+.3*Math.sin(time*.3+m.userData.ph));if(!reduce)m.position.x+=Math.sin(time*.1+m.userData.ph)*dt*.3});
+ const g=sm(T);stepParts(dt,time,1-g,g);
+ R.render(S,cam);requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
