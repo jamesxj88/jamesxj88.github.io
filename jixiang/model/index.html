@@ -36,6 +36,11 @@ body{color:var(--ink);font:16px/1.55 "PingFang SC","Hiragino Sans GB","Microsoft
 </header>
 <div class="hint" id="hint">拖动旋转，双指缩放，点植物看介绍</div>
 
+
+<style>
+.vig{position:fixed;inset:0;pointer-events:none;z-index:3;background:radial-gradient(ellipse at 50% 42%,transparent 55%,rgba(40,26,10,.28) 100%)}
+</style>
+<div class="vig" id="vig"></div>
 <style>
 .panel{position:fixed;left:max(4vw,16px);bottom:max(3vh,14px);width:min(460px,calc(100vw - 24px));display:grid;gap:10px}
 .card{background:var(--paper);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border-radius:14px;padding:14px 18px}
@@ -222,6 +227,71 @@ function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;const time=n
  const g=sm(T);stepParts(dt,time,1-g,g);
  R.render(S,cam);requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
+
+/* ===== 渲染升级：水面波纹与太阳反光、渐变天空与远景树线、材质反光调校、2048 阴影、色彩分级与暗角 ===== */
+cv.style.filter='saturate(1.16) contrast(1.06) brightness(1.02)';
+/* 渐变天空穹顶 */
+const skyU={top:{value:new THREE.Color(0x9fc3dd)},bot:{value:new THREE.Color(0xf0d6b2)}};
+const dome=new THREE.Mesh(new THREE.SphereGeometry(300,24,12),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,uniforms:skyU,
+ vertexShader:'varying vec3 vP;void main(){vP=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+ fragmentShader:'uniform vec3 top;uniform vec3 bot;varying vec3 vP;void main(){float t=clamp(normalize(vP).y*1.6+0.25,0.0,1.0);gl_FragColor=vec4(mix(bot,top,pow(t,0.8)),1.0);}'}));
+S.add(dome);
+/* 太阳光晕 */
+const glow=new THREE.Sprite(new THREE.SpriteMaterial({map:mistTex,transparent:true,depthWrite:false,opacity:.85,blending:THREE.AdditiveBlending,color:0xffd9a0}));
+glow.scale.set(90,90,1);glow.position.set(-150,120,80);S.add(glow);
+/* 远景：山丘 + 树线，拉开景深 */
+const far=new THREE.Group();S.add(far);
+const groundM=new THREE.MeshStandardMaterial({color:0xa3ad5e,roughness:1});
+const ground=new THREE.Mesh(new THREE.CircleGeometry(285,40),groundM);ground.rotation.x=-Math.PI/2;ground.position.y=-3.05;far.add(ground);
+{const hillM=new THREE.MeshStandardMaterial({color:0x7d9470,roughness:1,flatShading:true});
+ for(let i=0;i<7;i++){const a=i/7*Math.PI*2+.4,r=125+rnd()*35;const hill=new THREE.Mesh(new THREE.SphereGeometry(34+rnd()*20,10,7),hillM);
+  hill.scale.y=.32+rnd()*.12;hill.position.set(Math.cos(a)*r,-4,Math.sin(a)*r);far.add(hill)}
+ const treeM=new THREE.MeshStandardMaterial({color:0x3f6038,roughness:1,flatShading:true});
+ const farTrees=new THREE.InstancedMesh(new THREE.ConeGeometry(1,1,6),treeM,220);
+ for(let i=0;i<220;i++){const a=rnd()*Math.PI*2,r=98+rnd()*38,hh=6+rnd()*5;
+  O.position.set(Math.cos(a)*r,hh/2-2.5,Math.sin(a)*r);O.rotation.set(0,rnd()*6,0);O.scale.set(2.2+rnd()*1.6,hh,2.2+rnd()*1.6);O.updateMatrix();farTrees.setMatrixAt(i,O.matrix)}
+ far.add(farTrees)}
+/* 升级水面：波纹法线 + 菲涅尔 + 太阳高光 */
+const waterU={uTime:{value:0},uDeep:{value:new THREE.Color(0x2e6b74)},uShallow:{value:new THREE.Color(0x9fd3cf)},
+ uSky:{value:new THREE.Color(0xcfe4ee)},uSunDir:{value:new THREE.Vector3(-34,40,18).normalize()},uSunCol:{value:new THREE.Color(0xffc98a)}};
+const waterPro=new THREE.Mesh(shoreG.clone(),new THREE.ShaderMaterial({transparent:true,uniforms:waterU,
+ vertexShader:'varying vec3 vW;void main(){vec4 w=modelMatrix*vec4(position,1.0);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}',
+ fragmentShader:[
+ 'uniform float uTime;uniform vec3 uDeep;uniform vec3 uShallow;uniform vec3 uSky;uniform vec3 uSunDir;uniform vec3 uSunCol;varying vec3 vW;',
+ 'float wave(vec2 p){return sin(p.x*1.4+uTime*1.2)*0.5+sin(p.y*1.9-uTime*0.9)*0.35+sin((p.x+p.y)*0.8+uTime*0.6)*0.4;}',
+ 'void main(){vec2 p=vW.xz;float e=0.35;',
+ ' float h=wave(p);float hx=wave(p+vec2(e,0.0))-h;float hz=wave(p+vec2(0.0,e))-h;',
+ ' vec3 n=normalize(vec3(-hx*0.55,1.0,-hz*0.55));',
+ ' vec3 v=normalize(cameraPosition-vW);float fres=pow(1.0-max(dot(v,n),0.0),2.2);',
+ ' vec3 col=mix(uDeep,uShallow,0.35+0.3*h);col=mix(col,uSky,0.18+0.55*fres);',
+ ' vec3 hv=normalize(v+uSunDir);float spec=pow(max(dot(n,hv),0.0),90.0);',
+ ' col+=uSunCol*spec*1.4;',
+ ' gl_FragColor=vec4(col,0.94);}'].join('\n')}));
+waterPro.position.y=.07;S.add(waterPro);water.visible=false;
+/* 材质反光调校 */
+deckM.roughness=.5;deckM.metalness=.08;railM.roughness=.32;railM.metalness=.65;
+roof.material.roughness=.42;roof.material.metalness=.3;roof.material.envMapIntensity=.8;
+glass.material.roughness=.05;glass.material.metalness=.1;glass.material.opacity=.45;glass.material.envMapIntensity=1.2;
+/* 雾距与阴影档位 */
+S.fog.near=95;S.fog.far=270;
+sun.shadow.mapSize.set(2048,2048);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}
+sun.shadow.radius=4;
+S.traverse(o=>{if(o.material)o.material.needsUpdate=true});
+/* 逐帧：水面时间、天空/水色随季节、阳光强度 */
+const skyTop=[0x8fb8d8,0x6fa8d8,0xa8c4dc,0x9db2c4].map(C);
+(function proFrame(now){requestAnimationFrame(proFrame);const time=now/1000;
+ waterU.uTime.value=time;
+ const g=sm(T);
+ skyU.top.value.copy(skyTop[from]).lerp(skyTop[to],g);
+ skyU.bot.value.copy(PAL.sky[from]).lerp(PAL.sky[to],g);
+ waterU.uSky.value.copy(skyU.bot.value).lerp(skyU.top.value,.5);
+ waterU.uShallow.value.copy(PAL.water[from]).lerp(PAL.water[to],g).lerp(new THREE.Color(0xffffff),.25);
+ waterU.uDeep.value.copy(PAL.water[from]).lerp(PAL.water[to],g).multiplyScalar(.55);
+ waterU.uSunCol.value.copy(PAL.sunC[from]).lerp(PAL.sunC[to],g);
+ glow.material.color.copy(waterU.uSunCol.value);
+ groundM.color.copy(PAL.grass[from]).lerp(PAL.grass[to],g).lerp(new THREE.Color(0x8a7a52),.38).multiplyScalar(.92);
+ sun.intensity=THREE.MathUtils.lerp(PAL.sunI[from],PAL.sunI[to],g)*1.08;hemi.intensity=.55;
+})(performance.now());
 }
 </script>
 </body>
