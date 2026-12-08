@@ -606,7 +606,7 @@
   function placeSpots(){
     spotsEl.innerHTML = '';
     if (!path.length || trans || isoTo || iso > 0.01 || altTo || playing) return;
-    if (path.length === 1 && ov < 0.98) return;
+    if (path.length === 1 && ov < 0.55) return;
     const id = cur(), V = winOf(id), k = S.w / V.w;
     kids(id).forEach(c => {
       const r = L[c].crop, sx = S.x + ((r[0]+r[2])/2 - V.l) * k, sy = S.y + ((r[1]+r[3])/2 - V.t) * k;
@@ -641,12 +641,21 @@
   }
   function pause(){ vid.pause(); setPlaying(false); }
   function play(){
+    snapAnim = null;
     if (inMicro()) return;
     if (pos >= LAST - 0.001){ setPos(0, false); vid.currentTime = 0; }
     setPlaying(true);
     const p = vid.play(); if (p && p.catch) p.catch(() => setPlaying(false));
   }
-  function goStage(k){ pause(); setPos(k, true); }
+  let snapAnim = null;
+  function goStage(k){ snapAnim = null; pause(); setPos(k, true); }
+  // 暂停/拖动松手：吸附到最近的阶段，停稳后立刻出圆环（不用精确点圆点）
+  function snapToStage(){
+    if (inMicro()) return;
+    const k = Math.max(0, Math.min(LAST, Math.round(pos)));
+    if (Math.abs(pos - k) <= 0.002) return;
+    snapAnim = {from:pos, to:k, t0:performance.now(), dur:reduce ? 1 : 320};
+  }
 
   // ---------- 文字和按钮 ----------
   const rulerEl = el('ruler');
@@ -734,7 +743,7 @@
   }
 
   // ---------- 输入 ----------
-  playBtn.addEventListener('click', () => { playing ? pause() : play(); });
+  playBtn.addEventListener('click', () => { if (playing){ pause(); snapToStage(); } else play(); });
   el('back').addEventListener('click', () => { stopTour(); goOut(); });
   el('home').addEventListener('click', () => { stopTour(); if (path.length) goTo(path[0]); });
   el('alt').addEventListener('click', () => { stopTour(); setAlt(!altTo); });
@@ -751,10 +760,10 @@
   });
 
   function posFromX(x){ const r = track.getBoundingClientRect(); return (x - r.left) / r.width * LAST; }
-  track.addEventListener('pointerdown', e => { if (e.target.closest('.mk')) return; tDrag = true; track.setPointerCapture(e.pointerId); pause(); setPos(posFromX(e.clientX), true); });
+  track.addEventListener('pointerdown', e => { if (e.target.closest('.mk')) return; snapAnim = null; tDrag = true; track.setPointerCapture(e.pointerId); pause(); setPos(posFromX(e.clientX), true); });
   track.addEventListener('pointermove', e => { if (tDrag) setPos(posFromX(e.clientX), true); });
-  track.addEventListener('pointerup', () => { tDrag = false; });
-  track.addEventListener('pointercancel', () => { tDrag = false; });
+  track.addEventListener('pointerup', () => { if (tDrag){ tDrag = false; snapToStage(); } });
+  track.addEventListener('pointercancel', () => { if (tDrag){ tDrag = false; snapToStage(); } });
 
   const pts = new Map(); let pinch0 = 0, rot = null, pre = null;
   cv.addEventListener('pointerdown', e => {
@@ -769,7 +778,7 @@
     if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, e);
     if (sDrag && pts.size === 1){
       const dx = e.clientX - sDrag.x;
-      if (!sDrag.moved && Math.abs(dx) > 6){ sDrag.moved = true; pause(); cv.style.cursor = 'grabbing'; }
+      if (!sDrag.moved && Math.abs(dx) > 6){ sDrag.moved = true; snapAnim = null; pause(); cv.style.cursor = 'grabbing'; }
       if (sDrag.moved) setPos(sDrag.p + dx / Math.max(320, S.w) * LAST * 0.9, true);
     }
     if (pre && pts.size === 1 && !isoTo && !trans){
@@ -786,7 +795,7 @@
       if (pinch0 > 0 && d > 0){ nudge(Math.log(d / pinch0) / 1.6, (a.clientX + b.clientX)/2, (a.clientY + b.clientY)/2); pinch0 = d; }
     }
   });
-  const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0; if (!pts.size){ rot = null; pre = null; sDrag = null; ui(true); } };
+  const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0; if (!pts.size){ rot = null; pre = null; const scrubbed = sDrag && sDrag.moved; sDrag = null; ui(true); if (scrubbed) snapToStage(); } };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('dblclick', e => { const c = nearestKid(e.clientX, e.clientY); if (c && !trans && (inMicro() || ov > 0.9)) goIn(c); });
   cv.addEventListener('wheel', e => {
@@ -858,15 +867,21 @@
       if (t >= T_END - 0.02){ vid.pause(); vid.currentTime = T_END; target = T_END; setPlaying(false); setPos(LAST, false); }
       else { pos = tToS(t); if (zoom > 1.001) placeVid(); ui(); }
     }
+    // 吸附动画：暂停/松手后滑到最近的阶段
+    if (snapAnim && !playing && !inMicro()){
+      const t = Math.min(1, (now - snapAnim.t0) / snapAnim.dur);
+      setPos(snapAnim.from + (snapAnim.to - snapAnim.from) * ease(t), true);
+      if (t >= 1){ const k = snapAnim.to; snapAnim = null; setPos(k, true); }
+    } else if (snapAnim && (playing || inMicro())) snapAnim = null;
     // 停在阶段点上：盖上这一阶段的关键帧，显示观察点
     if (!inMicro() && !hdSwapping){
       const k = Math.round(pos), near = Math.abs(pos - k) < 0.002;
-      const still = !playing && !tDrag && !(sDrag && sDrag.moved) && near && !seeking && Math.abs(vid.currentTime - KT[k]) < 0.06 && vid.readyState >= 2;
+      const still = !playing && !snapAnim && !tDrag && !(sDrag && sDrag.moved) && near && !seeking && Math.abs(vid.currentTime - KT[k]) < 0.06 && vid.readyState >= 2;
       if (still){
-        if (parked !== k){ if (!parkT0) parkT0 = now; if (now - parkT0 > 140) park(k); }
+        if (parked !== k){ if (!parkT0) parkT0 = now; if (now - parkT0 > 60) park(k); }
       } else { parkT0 = 0; if (parked !== null) unpark(); }
     }
-    if (Math.abs(ov - ovTo) > 0.002){ ov += (ovTo - ov) * kf(0.2); if (Math.abs(ov - ovTo) <= 0.002){ ov = ovTo; placeSpots(); ui(true); } dirty = true; }
+    if (Math.abs(ov - ovTo) > 0.002){ const ovPrev = ov; ov += (ovTo - ov) * kf(0.35); if (ovPrev < 0.55 && ov >= 0.55) placeSpots(); if (Math.abs(ov - ovTo) <= 0.002){ ov = ovTo; placeSpots(); ui(true); } dirty = true; }
     if (anim && trans){
       const t = Math.min(1, (now - anim.t0) / anim.dur);
       trans.f = anim.from + (anim.to - anim.from) * ease(t); dirty = true;
