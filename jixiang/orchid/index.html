@@ -538,10 +538,12 @@
 
   // ---------- 停在阶段 ----------
   function park(k){
+    if (parked === k && !inMicro()){ if (!spotsEl.children.length) placeSpots(); return; }   // 已停在该阶段，不重复 park 抖动
     parked = k; const r = ROOT[k];
     path = r ? [r] : []; ov = 0; ovTo = r ? 1 : 0; resetModes();
+    trans = null; anim = null; clearDest();
     if (r){ loadTree(r); treeOrder(r).forEach(id => { if (L[id].orbit) orbPrep(id); }); }
-    ui(true);
+    ui(true); placeSpots();   // ov 越过 0.55 时 loop 还会再 placeSpots，圆环约 50ms 内出现，不等视频 seek 落定
   }
   function unpark(){ parked = null; path = []; ov = ovTo = 0; resetModes(); clearDest(); spotsEl.innerHTML = ''; draw(); ui(true); }
 
@@ -648,12 +650,12 @@
     const p = vid.play(); if (p && p.catch) p.catch(() => setPlaying(false));
   }
   let snapAnim = null;
-  function goStage(k){ snapAnim = null; pause(); setPos(k, true); }
+  function goStage(k){ snapAnim = null; pause(); setPos(k, true); park(k); }
   // 暂停/拖动松手：吸附到最近的阶段，停稳后立刻出圆环（不用精确点圆点）
   function snapToStage(){
     if (inMicro()) return;
     const k = Math.max(0, Math.min(LAST, Math.round(pos)));
-    if (Math.abs(pos - k) <= 0.002) return;
+    if (Math.abs(pos - k) <= 0.002){ park(k); return; }
     snapAnim = {from:pos, to:k, t0:performance.now(), dur:reduce ? 1 : 320};
   }
 
@@ -871,12 +873,12 @@
     if (snapAnim && !playing && !inMicro()){
       const t = Math.min(1, (now - snapAnim.t0) / snapAnim.dur);
       setPos(snapAnim.from + (snapAnim.to - snapAnim.from) * ease(t), true);
-      if (t >= 1){ const k = snapAnim.to; snapAnim = null; setPos(k, true); }
+      if (t >= 1){ const k = snapAnim.to; snapAnim = null; setPos(k, true); park(k); }
     } else if (snapAnim && (playing || inMicro())) snapAnim = null;
     // 停在阶段点上：盖上这一阶段的关键帧，显示观察点
     if (!inMicro() && !hdSwapping){
       const k = Math.round(pos), near = Math.abs(pos - k) < 0.002;
-      const still = !playing && !snapAnim && !tDrag && !(sDrag && sDrag.moved) && near && !seeking && Math.abs(vid.currentTime - KT[k]) < 0.06 && vid.readyState >= 2;
+      const still = !playing && !snapAnim && !tDrag && !(sDrag && sDrag.moved) && near;   // 不等 seek 落定：Blob 视频 seek 慢，画面由 ov 关键帧图覆盖
       if (still){
         if (parked !== k){ if (!parkT0) parkT0 = now; if (now - parkT0 > 60) park(k); }
       } else { parkT0 = 0; if (parked !== null) unpark(); }
