@@ -246,22 +246,49 @@
   const orbCache = {};
   // ---------- 资源加载（客户版整合：base64 文本流式下载，进度按真实字节） ----------
   let vidReady = false;
+  // 停滞检测：单分片 15 秒无新字节则 abort 重试（cache-bust），最多重试 3 次
+  const STALL_MS = 15000, MAX_RETRY = 3;
   function fetchB64(parts, onp){
     let loaded = 0, total = 0;
-    const one = u => fetch(u).then(r => {
-      if (!r.ok) throw new Error(u + ' ' + r.status);
-      total += +r.headers.get('content-length') || 0;
-      if (!r.body || !r.body.getReader) return r.text().then(t => { loaded += t.length; if (onp) onp(loaded, total); return t; });
-      const reader = r.body.getReader(), dec = new TextDecoder();
-      let s = '';
-      const step = () => reader.read().then(({done, value}) => {
-        if (done) return s + dec.decode();
-        loaded += value.length; s += dec.decode(value, {stream:true});
+    const one = u => {
+      let counted = 0, totalAdded = false;
+      const attempt = n => {
+        loaded -= counted; counted = 0;
         if (onp) onp(loaded, total);
-        return step();
-      });
-      return step();
-    });
+        const url = n ? u + (u.indexOf('?') < 0 ? '?' : '&') + 'r=' + n + '_' + Date.now() : u;
+        const ctl = ('AbortController' in window) ? new AbortController() : null;
+        let lastByte = Date.now(), watchdog = null;
+        const arm = () => { if (!ctl) return; watchdog = setTimeout(() => {
+          if (Date.now() - lastByte >= STALL_MS) ctl.abort(); else arm();
+        }, 1000); };
+        const disarm = () => { if (watchdog) clearTimeout(watchdog); watchdog = null; };
+        arm();
+        return fetch(url, ctl ? {signal: ctl.signal} : undefined).then(r => {
+          if (!r.ok) throw new Error(u + ' ' + r.status);
+          lastByte = Date.now();
+          if (!totalAdded){ total += +r.headers.get('content-length') || 0; totalAdded = true; }
+          if (!r.body || !r.body.getReader) return r.text().then(t => {
+            disarm(); counted = t.length; loaded += counted; if (onp) onp(loaded, total); return t;
+          });
+          const reader = r.body.getReader(), dec = new TextDecoder();
+          let str = '';
+          const step = () => reader.read().then(({done, value}) => {
+            if (done){ disarm(); return str + dec.decode(); }
+            lastByte = Date.now();
+            counted += value.length; loaded += value.length;
+            str += dec.decode(value, {stream:true});
+            if (onp) onp(loaded, total);
+            return step();
+          });
+          return step();
+        }).catch(err => {
+          disarm();
+          if (n >= MAX_RETRY) throw err;
+          return new Promise(r => setTimeout(r, 800 * (n + 1))).then(() => attempt(n + 1));
+        });
+      };
+      return attempt(0);
+    };
     return Promise.all([].concat(parts).map(one)).then(ts => ts.join(''));
   }
   function b64Blob(t, type){
@@ -269,7 +296,11 @@
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     return URL.createObjectURL(new Blob([bytes], {type}));
   }
-  fetchB64(small() ? D.video.sd : D.video.hd, (loaded, total) => {
+  // 自适应清晰度：所有设备先下 sd 版开播（loader 按 sd 字节驱动）；
+  // 开播后非小屏后台下载 hd 并测速，平均吞吐 ≥ HD_MIN_BPS 才无缝切换，画质上限不变。
+  const HD_MIN_BPS = 1.5 * 1024 * 1024;   // 1.5 MB/s
+  let hdSwapping = false, hdSnap = null;
+  fetchB64(D.video.sd, (loaded, total) => {
     if (!total) return;
     const p = Math.min(90, Math.round(loaded / total * 90));
     const b = el('lbar'), t = el('lp');
@@ -282,16 +313,65 @@
   }).catch(() => {
     const t = el('lp'); if (t) t.textContent = '加载失败，请刷新重试';
   });
+  function upgradeHD(){
+    if (small() || !D.video.hd) return;   // 小屏不下 hd，省流量
+    const t0 = performance.now(); let bytes = 0;
+    fetchB64(D.video.hd, loaded => { bytes = loaded; }).then(t => {
+      const secs = (performance.now() - t0) / 1000, bps = bytes / Math.max(secs, 0.001);
+      console.log('[orchid] hd 下载完成 ' + (bytes/1048576).toFixed(1) + 'MB / ' + secs.toFixed(1) + 's = ' + (bps/1048576).toFixed(2) + 'MB/s');
+      if (bps < HD_MIN_BPS){ console.log('[orchid] 网速未达阈值，保持 sd'); return; }
+      const url = b64Blob(t, 'video/mp4');
+      const pre = document.createElement('video');
+      pre.muted = true; pre.preload = 'auto'; pre.src = url;
+      const swap = () => {
+        const savedT = vid.currentTime, wasPlaying = playing;
+        // 快照盖住切换瞬间，避免闪黑
+        try {
+          hdSnap = document.createElement('canvas');
+          hdSnap.width = vid.videoWidth || 960; hdSnap.height = vid.videoHeight || 540;
+          hdSnap.getContext('2d').drawImage(vid, 0, 0, hdSnap.width, hdSnap.height);
+          hdSnap.style.cssText = 'position:absolute;top:0;height:100%;pointer-events:none';
+          hdSnap.style.width = vid.style.width; hdSnap.style.left = vid.style.left;
+          frame.appendChild(hdSnap);
+        } catch(e){ hdSnap = null; }
+        hdSwapping = true; seeking = true; target = savedT;
+        vid.src = url;
+        const done = () => {
+          vid.removeEventListener('seeked', done);
+          hdSwapping = false; seeking = false;
+          if (hdSnap){ hdSnap.remove(); hdSnap = null; }
+          if (wasPlaying){ const p = vid.play(); if (p && p.catch) p.catch(() => {}); }
+          console.log('[orchid] 已切换到 hd');
+        };
+        vid.addEventListener('seeked', done);
+        setTimeout(() => { if (hdSwapping) done(); }, 3000);
+        vid.currentTime = savedT;
+      };
+      if (pre.readyState >= 3) swap();
+      else { pre.addEventListener('canplay', swap, {once:true}); setTimeout(() => { if (!hdSwapping && pre.readyState >= 2) swap(); }, 4000); }
+    }).catch(() => { console.log('[orchid] hd 下载失败，保持 sd'); });
+  }
 
   // ---------- 图片 ----------
   const imgs = {};
   function load(key, src){ if (imgs[key]) return imgs[key].p; const im = new Image(); imgs[key] = im; im.p = new Promise(r => { im.onload = im.onerror = () => r(); }); fetchB64([src + '.b64']).then(t => { im.src = b64Blob(t, 'image/webp'); }).catch(() => { im.src = src; }); return im.p; }
   const ready = key => imgs[key] && imgs[key].complete && imgs[key].naturalWidth > 0;
+  // 预载队列：限并发 3，避免与主视频抢带宽；用户点走近时走 load() 按需加载（优先于队列）
+  const preQ = [], preQueued = new Set(); let preActive = 0;
+  function prePump(){
+    while (preActive < 3 && preQ.length){
+      const [key, src] = preQ.shift(); preQueued.delete(key);
+      if (imgs[key]) continue;
+      preActive++;
+      load(key, src).then(() => { preActive--; prePump(); });
+    }
+  }
+  function preload(key, src){ if (imgs[key] || preQueued.has(key)) return; preQueued.add(key); preQ.push([key, src]); prePump(); }
   function loadTree(r){
     treeOrder(r).forEach(id => {
-      const d = L[id]; load(id, d.img);
-      if (d.alt) load(id + ':alt', d.alt.img);
-      if (d.orbit){ d.orbit.anchors.forEach(a => load(a, 'img/' + a + '.webp')); (d.orbit.gap || []).forEach(a => load(a, 'img/' + a + '.webp')); }
+      const d = L[id]; preload(id, d.img);
+      if (d.alt) preload(id + ':alt', d.alt.img);
+      if (d.orbit){ d.orbit.anchors.forEach(a => preload(a, 'img/' + a + '.webp')); (d.orbit.gap || []).forEach(a => preload(a, 'img/' + a + '.webp')); }
     });
   }
 
@@ -467,7 +547,7 @@
 
   // ---------- 走近、退回、直达 ----------
   function run(to, dur){ anim = {from:trans.f, to, t0:performance.now(), dur:reduce ? 1 : dur}; spotsEl.innerHTML = ''; }
-  function goIn(child){ if (trans || !path.length) return; clearDest(); resetModes(); trans = {child, f:0}; run(1, 1500); ui(true); }
+  function goIn(child){ if (trans || !path.length) return; load(child, L[child].img); if (L[child].alt) load(child + ':alt', L[child].alt.img); clearDest(); resetModes(); trans = {child, f:0}; run(1, 1500); ui(true); }
   function goOut(){ clearDest(); if (trans){ run(0, 700); return; } if (path.length < 2){ return; } resetModes(); trans = {child:path.pop(), f:1}; run(0, 1200); ui(true); }
   function markDest(){ document.querySelectorAll('.rg').forEach(r => r.classList.toggle('to', !!dest && r.dataset.id === dest)); }
   function clearDest(){ if (dest){ dest = null; destIso = false; markDest(); } }
@@ -773,13 +853,13 @@
     let dirty = false;
     const dt = lastNow ? Math.min(80, now - lastNow) : 16.7; lastNow = now;
     const kf = r => 1 - Math.pow(1 - r, dt / 16.7);   // 按真实时间推进，掉帧时也不拖慢
-    if (playing){
+    if (playing && !hdSwapping){
       const t = vid.currentTime;
       if (t >= T_END - 0.02){ vid.pause(); vid.currentTime = T_END; target = T_END; setPlaying(false); setPos(LAST, false); }
       else { pos = tToS(t); if (zoom > 1.001) placeVid(); ui(); }
     }
     // 停在阶段点上：盖上这一阶段的关键帧，显示观察点
-    if (!inMicro()){
+    if (!inMicro() && !hdSwapping){
       const k = Math.round(pos), near = Math.abs(pos - k) < 0.002;
       const still = !playing && !tDrag && !(sDrag && sDrag.moved) && near && !seeking && Math.abs(vid.currentTime - KT[k]) < 0.06 && vid.readyState >= 2;
       if (still){
@@ -821,7 +901,8 @@
     lbar.style.width = '100%'; lp.textContent = '100%'; loader.classList.add('done');
     layout(false); ui(true); drawAmbientVid(true);
     ROOT.forEach(r => { if (r) load(r, L[r].img); });
-    setTimeout(() => ROOT.forEach(r => { if (r) loadTree(r); }), 1500);
+    ROOT.forEach(r => { if (r) loadTree(r); });   // 开播后才预载微观图（限并发队列）
+    setTimeout(upgradeHD, 800);
     if (!reduce) setTimeout(() => { if (!playing && pos === 0 && !tour) play(); }, 700);
   }
   vid.addEventListener('canplaythrough', start);
